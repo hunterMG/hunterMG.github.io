@@ -1393,7 +1393,7 @@ pre code {
   vertical-align: middle;
 }
 .links-of-author a::before {
-  background: #63ccaf;
+  background: #715cff;
   display: inline-block;
   margin-right: 3px;
   transform: translateY(-2px);
@@ -2991,4 +2991,7 @@ figure.highlight {
 }
 #disqus_thread {
   color-scheme: auto;
+}
+.footer-inner {
+  text-align: center;
 }
