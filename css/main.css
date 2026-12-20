@@ -1393,7 +1393,7 @@ pre code {
   vertical-align: middle;
 }
 .links-of-author a::before {
-  background: #715cff;
+  background: #757c39;
   display: inline-block;
   margin-right: 3px;
   transform: translateY(-2px);
@@ -2941,50 +2941,8 @@ header.header {
   display: inline-block;
 }
 .post-body {
-  font-size: 14px;
-}
-@media (min-width: 1600px) {
-  .post-body {
-    font-size: 16px;
-  }
-}
-.post-body h1 {
-  font-size: 24px;
-}
-.post-body h2 {
-  font-size: 22px;
-}
-.post-body h3 {
-  font-size: 20px;
-}
-.post-body h4 {
-  font-size: 18px;
-}
-.post-body h5 {
   font-size: 16px;
-}
-.post-body h6 {
-  font-size: 14px;
-}
-@media (max-width: 767px) {
-  .post-body h1 {
-    font-size: 20px;
-  }
-  .post-body h2 {
-    font-size: 18px;
-  }
-  .post-body h3 {
-    font-size: 16px;
-  }
-  .post-body h4 {
-    font-size: 14px;
-  }
-  .post-body h5 {
-    font-size: 12px;
-  }
-  .post-body h6 {
-    font-size: 10px;
-  }
+  line-height: 1.7;
 }
 figure.highlight {
   font-size: 13px;
