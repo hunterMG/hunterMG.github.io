@@ -956,7 +956,7 @@
 <p><code>app-splash-mac26-arm64@18</code> is 1.7.7 (@13 is 1.7.3, @8 is 1.3.0).</p>
 <h3 id="4-2-Confirm-speculative-decoding-is-actually-active"><a href="#4-2-Confirm-speculative-decoding-is-actually-active" class="headerlink" title="4.2 Confirm speculative decoding is actually active"></a>4.2 Confirm speculative decoding is actually active</h3><figure class="highlight bash"><table><tr><td class="code"><pre><span class="line">lms chat huihui-qwen3.8-27b-abliterated -p <span class="string">&quot;Write ~300 words on the basic principles of quantum computing.&quot;</span> --stats -y</span><br></pre></td></tr></table></figure>
 
-<p>Measured on this machine (M4 Max 128 GB, Q8_0):</p>
+<p>Measured on this machine (M4 Max , Q8_0):</p>
 <table>
 <thead>
 <tr>

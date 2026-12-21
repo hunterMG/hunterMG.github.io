@@ -28,7 +28,7 @@
 <meta property="og:description" content="Recorded 2026-12-09. Environment: macOS 26.7.3 &#x2F; Apple M4 Max &#x2F; LM Studio 0.4.30+2. This document explains why legacy *-Splash-8bit pre-packed models cannot load on LM Studio 0.4.29+, and ho">
 <meta property="og:locale" content="en_US">
 <meta property="article:published_time" content="2026-12-18T16:00:00.000Z">
-<meta property="article:modified_time" content="2026-12-19T11:05:30.476Z">
+<meta property="article:modified_time" content="2026-12-21T07:52:36.297Z">
 <meta property="article:author" content="hunterMG">
 <meta property="article:tag" content="LLM">
 <meta property="article:tag" content="LM Studio">
@@ -436,7 +436,7 @@
 <p><code>app-splash-mac26-arm64@18</code> is 1.7.7 (@13 is 1.7.3, @8 is 1.3.0).</p>
 <h3 id="4-2-Confirm-speculative-decoding-is-actually-active"><a href="#4-2-Confirm-speculative-decoding-is-actually-active" class="headerlink" title="4.2 Confirm speculative decoding is actually active"></a>4.2 Confirm speculative decoding is actually active</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">lms chat huihui-qwen3.8-27b-abliterated -p <span class="string">&quot;Write ~300 words on the basic principles of quantum computing.&quot;</span> --stats -y</span><br></pre></td></tr></table></figure>
 
-<p>Measured on this machine (M4 Max 128 GB, Q8_0):</p>
+<p>Measured on this machine (M4 Max , Q8_0):</p>
 <table>
 <thead>
 <tr>
