@@ -28,7 +28,7 @@
 <meta property="og:description" content="Recorded 2026-12-09. Environment: macOS 26.7.3 &#x2F; Apple M4 Max &#x2F; LM Studio 0.4.30+2. This document explains why legacy *-Splash-8bit pre-packed models cannot load on LM Studio 0.4.29+, and ho">
 <meta property="og:locale" content="en_US">
 <meta property="article:published_time" content="2026-12-18T16:00:00.000Z">
-<meta property="article:modified_time" content="2026-12-21T07:52:36.297Z">
+<meta property="article:modified_time" content="2026-12-23T04:29:23.507Z">
 <meta property="article:author" content="hunterMG">
 <meta property="article:tag" content="LLM">
 <meta property="article:tag" content="LM Studio">
@@ -72,11 +72,12 @@
 
 
 
-
+<link rel="alternate" hreflang="en" href="https://huntermg.net/2026/12/19/splash-v2-migration/">
+<link rel="alternate" hreflang="zh-CN" href="https://huntermg.net/zh-CN/2026/12/19/splash-v2-migration/">
+<link rel="alternate" hreflang="x-default" href="https://huntermg.net/2026/12/19/splash-v2-migration/"><link rel="alternate" href="/atom.xml" type="application/atom+xml">
   <noscript>
     <link rel="stylesheet" href="/css/noscript.css">
   </noscript>
-<link rel="alternate" href="/atom.xml" title="HunterMG's Blog" type="application/atom+xml">
 </head>
 
 <body itemscope itemtype="http://schema.org/WebPage" class="use-motion">
@@ -279,7 +280,7 @@
     
     
     
-    <div class="post-body" itemprop="articleBody"><p>Recorded 2026-12-09. Environment: macOS 26.7.3 &#x2F; Apple M4 Max &#x2F; LM Studio 0.4.30+2.</p>
+    <div class="post-body" itemprop="articleBody"><nav class="post-language-switch" aria-label="阅读简体中文版"><a lang="zh-CN" hreflang="zh-CN" href="/zh-CN/2026/12/19/splash-v2-migration/">阅读简体中文版</a></nav><p>Recorded 2026-12-09. Environment: macOS 26.7.3 &#x2F; Apple M4 Max &#x2F; LM Studio 0.4.30+2.</p>
 <p>This document explains why legacy <code>*-Splash-8bit</code> pre-packed models cannot load on LM Studio 0.4.29+, and how to keep the <strong>original weights</strong> while changing only the packaging so the model runs on Splash 1.7.7 with DFlash2 speculative decoding.</p>
 <span id="more"></span>
 
@@ -623,6 +624,24 @@
 
   <footer class="footer">
     <div class="footer-inner">
+  <div class="languages">
+    <label class="lang-select-label">
+      <i class="fa fa-language"></i>
+      <span>English</span>
+      <i class="fa fa-angle-up" aria-hidden="true"></i>
+    </label>
+    <select class="lang-select" data-canonical="" aria-label="Select language">
+      
+        <option value="en" data-href="/2026/12/19/splash-v2-migration/" selected="">
+          English
+        </option>
+      
+        <option value="zh-CN" data-href="/zh-CN/2026/12/19/splash-v2-migration/" selected="">
+          简体中文
+        </option>
+      
+    </select>
+  </div>
 
   <div class="copyright">
     &copy; 2017 – 

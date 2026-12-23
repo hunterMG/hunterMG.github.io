@@ -12,7 +12,7 @@
     <![CDATA[Note & share]]>
   </subtitle>
   <title>HunterMG's Blog</title>
-  <updated>2026-12-21T07:52:36.297Z</updated>
+  <updated>2026-12-23T04:29:23.507Z</updated>
   <entry>
     <author>
       <name>hunterMG</name>
@@ -33,7 +33,7 @@
 <p>This document explains why legacy <code>*-Splash-8bit</code> pre-packed models cannot load on LM Studio 0.4.29+, and how to keep the <strong>original weights</strong> while changing only the packaging so the model runs on Splash 1.7.7 with DFlash2 speculative decoding.</p>]]>
     </summary>
     <title>Running Old Splash Packages on LM Studio 0.4.29+ (Migrating to Splash 1.7.x + DFlash2)</title>
-    <updated>2026-12-21T07:52:36.297Z</updated>
+    <updated>2026-12-23T04:29:23.507Z</updated>
   </entry>
   <entry>
     <author>

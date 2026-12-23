@@ -1,0 +1,316 @@
+<?xml version="1.0" encoding="utf-8"?>
+<search>
+  <entry>
+    <title>在 LM Studio 0.4.29+ 上运行旧版 Splash 包（迁移到 Splash 1.7.x + DFlash2）</title>
+    <url>//zh-CN/2026/12/19/splash-v2-migration/</url>
+    <content><![CDATA[<p>记录于 2026-12-09，环境：macOS 26.7.3 &#x2F; Apple M4 Max &#x2F; LM Studio 0.4.30+2。</p>
+<p>本文说明为什么旧版 <code>*-Splash-8bit</code> 预打包模型在 LM Studio 0.4.29+ 上无法加载，以及如何<strong>保留原有权重</strong>、只更换包装方式，用 Splash 1.7.7 + DFlash2 投机解码把它跑起来。</p>
+<span id="more"></span>
+
+<hr>
+<h2 id="1-问题现象"><a href="#1-问题现象" class="headerlink" title="1. 问题现象"></a>1. 问题现象</h2><p>背景：模型权重原本放在另一块卷上（<code>/Volumes/Share/lms-models</code>），而 LM Studio 只扫描 <code>~/.lmstudio/models</code>。最初的打算是用软链接把外置卷上的模型挂进模型目录，避免为 30+ GB 的权重再复制一份；但软链过不了 <code>realpath</code> 校验（见下），跨卷又无法建硬链接，所以这个旧包最后是<strong>实际复制</strong>进 <code>~/.lmstudio/models</code> 的——本文 §3.1 的硬链接方案，就是在这个前提下找到的零拷贝替代。</p>
+<p>把 <code>SilverSurfer79/Huihui-Qwen3.8-27B-abliterated-Splash-8bit</code> 手动复制进 <code>~/.lmstudio/models</code> 后，模型能被索引，格式显示为 <code>splash</code>，但加载时在<strong>引擎启动之前</strong>就被应用层拒绝：</p>
+<figure class="highlight plaintext"><table><tr><td class="code"><pre><span class="line">Splash requires a GGUF or MLX target, got &#x27;splash&#x27;</span><br></pre></td></tr></table></figure>
+
+<p>这个报错与旧包被弃用的情况在 <a href="https://github.com/lmstudio-ai/lmstudio-bug-tracker/issues/2644">lmstudio-bug-tracker#2644</a> 里有完整记录；<a href="https://lmstudio.ai/changelog/lmstudio">LM Studio 0.4.29 变更日志</a> 也写明 Splash 改为支持”兼容的 GGUF 和 MLX 模型”，<a href="https://lmstudio.ai/changelog">Bionic 1.2.3 变更日志</a> 则直接写着 <em>Legacy Splash models no longer supported or listed in model search</em>。</p>
+<p>把引擎固定到 Splash 1.3.0 也没用：1.3.0 只支持 <code>splash</code> 格式，正好对应旧包，但 0.4.29+ 的应用层不再接受 <code>splash</code> 格式作为 target。</p>
+<p>顺带一个坑：<strong>用符号链接把包挂进模型目录也不行</strong>。实测 LM Studio 会对路径做 <code>fs.realpath()</code> 后检查是否仍在 <code>~/.lmstudio/models</code> 内，目录级或文件级软链都会触发：</p>
+<figure class="highlight plaintext"><table><tr><td class="code"><pre><span class="line">Model package escapes the models directory</span><br><span class="line">Model package path escapes its directory</span><br></pre></td></tr></table></figure>
+
+<hr>
+<h2 id="2-原理：Splash-换了打包模型"><a href="#2-原理：Splash-换了打包模型" class="headerlink" title="2. 原理：Splash 换了打包模型"></a>2. 原理：Splash 换了打包模型</h2><h3 id="2-1-旧格式（Splash-1-3-0，splash-packed-q4）"><a href="#2-1-旧格式（Splash-1-3-0，splash-packed-q4）" class="headerlink" title="2.1 旧格式（Splash 1.3.0，splash-packed-q4）"></a>2.1 旧格式（Splash 1.3.0，<code>splash-packed-q4</code>）</h3><p>旧包是一个<strong>自包含</strong>目录，形状大致是：</p>
+<figure class="highlight plaintext"><table><tr><td class="code"><pre><span class="line">&lt;Model&gt;-Splash-8bit/</span><br><span class="line">├── manifest.json          # format.name = &quot;splash-packed-q4&quot;，列出所有 artifact</span><br><span class="line">├── model.json             # 记录 target / draft / vision 各自的来源（HF repo + revision）</span><br><span class="line">├── config.json</span><br><span class="line">├── tokenizer/</span><br><span class="line">├── target/…Q8_0.gguf</span><br><span class="line">├── draft/config.json + draft/model.safetensors</span><br><span class="line">└── vision/mmproj.gguf</span><br></pre></td></tr></table></figure>
+
+<p>它的 <code>manifest.json</code> 里 <code>supported_model_formats = [&quot;splash&quot;]</code>，也就是说<strong>整包本身</strong>是一种独立的模型格式。LM Studio 0.4.28 及更早会把这个格式直接交给 Splash 1.3.0；上游 <a href="https://github.com/incoai/splash/blob/main/docs/models.md">Splash 文档</a> 把这种形态称为 <em>Splash packages</em>，并说明它属于早期版本的预打包格式。第三方整理 <a href="https://github.com/Franzferdinan51/splash-converter">splash-converter</a> 给出了时间线：Splash 1.3.1（2026-10-09）移除包加载，LM Studio 的 Splash 后端停在 1.3.0，是最后一个能读包的版本。</p>
+<h3 id="2-2-新格式（Splash-1-7-x，splashV2Engine）"><a href="#2-2-新格式（Splash-1-7-x，splashV2Engine）" class="headerlink" title="2.2 新格式（Splash 1.7.x，splashV2Engine）"></a>2.2 新格式（Splash 1.7.x，<code>splashV2Engine</code>）</h3><p>1.7.x 改了职责划分：</p>
+<table>
+<thead>
+<tr>
+<th>组件</th>
+<th>1.3.0</th>
+<th>1.7.x</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>模型格式</td>
+<td>自己认领 <code>splash</code> 格式</td>
+<td><code>supported_model_formats: []</code>，不再认领任何格式</td>
+</tr>
+<tr>
+<td>target</td>
+<td>从包里读</td>
+<td><strong>直接吃普通 GGUF 或 MLX 模型</strong></td>
+</tr>
+<tr>
+<td>drafter</td>
+<td>从包里读</td>
+<td><strong>另装成一个普通模型</strong>（domain &#x3D; <code>drafter</code>），加载时配对</td>
+</tr>
+<tr>
+<td>启动方式</td>
+<td>启动整个包</td>
+<td>对已索引的 GGUF&#x2F;MLX 模型做 <strong>Engine Override</strong></td>
+</tr>
+</tbody></table>
+<p>应用层因此要求 target 必须是 <code>gguf</code> 或 <code>safetensors</code>，旧包报 <code>got &#39;splash&#39;</code> 就是在这里被拒的。上游文档对此的说法是：target 由自身的配置识别——MLX 的 <code>config.json</code>，或从所选 GGUF 的 header 推导出的配置（见 <a href="https://github.com/incoai/splash/blob/main/docs/models.md">docs&#x2F;models.md</a>）。Engine Override 则是 0.4.29 才加入的能力，见 <a href="https://lmstudio.ai/changelog/lmstudio">LM Studio 0.4.29 变更日志</a> 的 <em>Added per-model engine and version overrides in Load settings</em>。</p>
+<p>1.7.x 引擎内部的启动参数（可从进程列表看到）是：</p>
+<figure class="highlight bash"><table><tr><td class="code"><pre><span class="line">python -m splash_engine \</span><br><span class="line">  --target &lt;target.gguf 或 MLX 目录&gt; \</span><br><span class="line">  --draft  &lt;drafter 目录&gt; \</span><br><span class="line">  --mmproj &lt;mmproj.gguf&gt;          <span class="comment"># 可选，多模态时才有</span></span><br><span class="line">  --max-context &lt;tokens&gt; --max-concurrent-requests &lt;n&gt; ...</span><br></pre></td></tr></table></figure>
+
+<p><code>--draft</code> 是<strong>必需</strong>的：实测缺省时会直接报 drafter 路径错误，也就是说 Splash 1.7.x 下不能”裸跑”一个 GGUF。社区在 <a href="https://github.com/lmstudio-ai/lmstudio-bug-tracker/issues/2644">#2644</a> 里给出的做法同样是”target + drafter + Engine Override”三件套。</p>
+<h3 id="2-3-为什么这个包能迁移"><a href="#2-3-为什么这个包能迁移" class="headerlink" title="2.3 为什么这个包能迁移"></a>2.3 为什么这个包能迁移</h3><p>这个副本的 target 本身就<strong>已经是标准 GGUF</strong>（直接解析 header 得到）：</p>
+<figure class="highlight plaintext"><table><tr><td class="code"><pre><span class="line">general.architecture   = qwen35</span><br><span class="line">qwen35.block_count     = 65          # 64 层 + 1 层 MTP</span><br><span class="line">qwen35.embedding_length= 5120</span><br><span class="line">qwen35.nextn_predict_layers = 1</span><br><span class="line">qwen35.attention.head_count = 24</span><br><span class="line">qwen35.attention.head_count_kv = 4</span><br><span class="line">qwen35.full_attention_interval = 4</span><br><span class="line">qwen35.ssm.*                          # 线性注意力（混合 SSM）参数</span><br><span class="line">general.file_type      = 7            # Q8_0</span><br></pre></td></tr></table></figure>
+
+<p>而 Splash 1.7.7 的引擎清单里，<code>supported_model_signatures</code> 包含：</p>
+<figure class="highlight json"><table><tr><td class="code"><pre><span class="line"><span class="punctuation">&#123;</span></span><br><span class="line">  <span class="attr">&quot;formats&quot;</span><span class="punctuation">:</span> <span class="punctuation">[</span><span class="string">&quot;gguf&quot;</span><span class="punctuation">,</span> <span class="string">&quot;safetensors&quot;</span><span class="punctuation">]</span><span class="punctuation">,</span></span><br><span class="line">  <span class="attr">&quot;architectures&quot;</span><span class="punctuation">:</span> <span class="punctuation">[</span><span class="string">&quot;qwen35&quot;</span><span class="punctuation">,</span> <span class="string">&quot;qwen3_5&quot;</span><span class="punctuation">]</span><span class="punctuation">,</span></span><br><span class="line">  <span class="attr">&quot;embedding_length&quot;</span><span class="punctuation">:</span> <span class="number">5120</span><span class="punctuation">,</span></span><br><span class="line">  <span class="attr">&quot;num_layers&quot;</span><span class="punctuation">:</span> <span class="number">64</span><span class="punctuation">,</span></span><br><span class="line">  <span class="attr">&quot;num_experts&quot;</span><span class="punctuation">:</span> <span class="number">0</span></span><br><span class="line"><span class="punctuation">&#125;</span></span><br></pre></td></tr></table></figure>
+
+<p>签名匹配用的是有效层数（64，不含额外那层 MTP），所以 abliterated 权重落在支持范围内——<strong>不需要重新量化，也不需要换模型</strong>。上游文档描述的正是这种”按 family 识别 target、自动选同族 drafter”的机制（<a href="https://github.com/incoai/splash/blob/main/docs/models.md">docs&#x2F;models.md</a>）。</p>
+<p><code>draft/</code> 里的 config 也正好是官方的 DFlash2 drafter：</p>
+<figure class="highlight json"><table><tr><td class="code"><pre><span class="line"><span class="punctuation">&#123;</span></span><br><span class="line">  <span class="attr">&quot;architectures&quot;</span><span class="punctuation">:</span> <span class="punctuation">[</span><span class="string">&quot;DFlash2DraftModel&quot;</span><span class="punctuation">]</span><span class="punctuation">,</span></span><br><span class="line">  <span class="attr">&quot;hidden_size&quot;</span><span class="punctuation">:</span> <span class="number">5120</span><span class="punctuation">,</span></span><br><span class="line">  <span class="attr">&quot;num_target_layers&quot;</span><span class="punctuation">:</span> <span class="number">64</span><span class="punctuation">,</span></span><br><span class="line">  <span class="attr">&quot;dflash_config&quot;</span><span class="punctuation">:</span> <span class="punctuation">&#123;</span></span><br><span class="line">    <span class="attr">&quot;block_size&quot;</span><span class="punctuation">:</span> <span class="number">8</span><span class="punctuation">,</span></span><br><span class="line">    <span class="attr">&quot;target_layer_ids&quot;</span><span class="punctuation">:</span> <span class="punctuation">[</span><span class="number">5</span><span class="punctuation">,</span> <span class="number">19</span><span class="punctuation">,</span> <span class="number">33</span><span class="punctuation">,</span> <span class="number">47</span><span class="punctuation">,</span> <span class="number">61</span><span class="punctuation">]</span><span class="punctuation">,</span></span><br><span class="line">    <span class="attr">&quot;mask_token_id&quot;</span><span class="punctuation">:</span> <span class="number">248070</span><span class="punctuation">,</span></span><br><span class="line">    ...</span><br><span class="line">  <span class="punctuation">&#125;</span></span><br><span class="line"><span class="punctuation">&#125;</span></span><br></pre></td></tr></table></figure>
+
+<p>即 <a href="https://huggingface.co/incoai/Qwen3.8-27B-DFlash2">incoai&#x2F;Qwen3.8-27B-DFlash2</a>（BF16），与 target 同族同尺寸，可以配对。target 权重本身来自 <a href="https://huggingface.co/huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF">huihui-ai&#x2F;Huihui-Qwen3.8-27B-abliterated-GGUF</a> 的 <code>Q8_0</code>。</p>
+<hr>
+<h2 id="3-操作步骤"><a href="#3-操作步骤" class="headerlink" title="3. 操作步骤"></a>3. 操作步骤</h2><p>前置：LM Studio ≥ 0.4.29，安装 Splash 引擎 <strong>1.7.7</strong>（或 1.7.3）。Splash 自 0.4.25 起要求 Apple Silicon M3 或更新机型、macOS 26.4 或更新版本，见 <a href="https://lmstudio.ai/changelog/lmstudio">LM Studio 0.4.25 变更日志</a>。</p>
+<h3 id="3-1-把-target-GGUF-暴露成普通模型"><a href="#3-1-把-target-GGUF-暴露成普通模型" class="headerlink" title="3.1 把 target GGUF 暴露成普通模型"></a>3.1 把 target GGUF 暴露成普通模型</h3><p>用<strong>硬链接</strong>，同 APFS 卷上不额外占空间：</p>
+<figure class="highlight bash"><table><tr><td class="code"><pre><span class="line"><span class="built_in">cd</span> ~/.lmstudio/models</span><br><span class="line">PKG=<span class="string">&quot;SilverSurfer79/Huihui-Qwen3.8-27B-abliterated-Splash-8bit&quot;</span></span><br><span class="line">TGT=<span class="string">&quot;huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF&quot;</span></span><br><span class="line"></span><br><span class="line"><span class="built_in">mkdir</span> -p <span class="string">&quot;<span class="variable">$TGT</span>&quot;</span></span><br><span class="line"><span class="built_in">ln</span> -f <span class="string">&quot;<span class="variable">$PKG</span>/target/Huihui-Qwen3.8-27B-abliterated-Q8_0.gguf&quot;</span> <span class="string">&quot;<span class="variable">$TGT</span>/&quot;</span></span><br><span class="line"><span class="comment"># 多模态才需要；文件名必须以 mmproj- 开头才会被识别为视觉投影</span></span><br><span class="line"><span class="built_in">ln</span> -f <span class="string">&quot;<span class="variable">$PKG</span>/vision/mmproj.gguf&quot;</span> <span class="string">&quot;<span class="variable">$TGT</span>/mmproj-BF16.gguf&quot;</span></span><br></pre></td></tr></table></figure>
+
+<p>确认是硬链接（inode 相同、链接数为 2）：</p>
+<figure class="highlight bash"><table><tr><td class="code"><pre><span class="line"><span class="built_in">stat</span> -f <span class="string">&#x27;%i %N&#x27;</span> <span class="string">&quot;<span class="variable">$PKG</span>/target/Huihui-Qwen3.8-27B-abliterated-Q8_0.gguf&quot;</span> \</span><br><span class="line">                <span class="string">&quot;<span class="variable">$TGT</span>/Huihui-Qwen3.8-27B-abliterated-Q8_0.gguf&quot;</span></span><br></pre></td></tr></table></figure>
+
+<blockquote>
+<p>⚠️ 不要用 <code>ln -s</code>（软链）——即使源和目标都在 <code>~/.lmstudio/models</code> 里。LM Studio 会对相关路径做 <code>realpath</code> 包含性校验，而软链在 <code>realpath</code> 下解析到的是它指向的真实位置：</p>
+<ul>
+<li>若真实位置在 <code>~/.lmstudio/models</code> 之外（例如把外置卷上的包软链进来），索引阶段就会报 <code>Model package escapes the models directory</code>（见 §1）；</li>
+<li>若真实位置仍在 <code>~/.lmstudio/models</code> 内、但不在这个模型自己的目录里（例如把本节新目录里的 GGUF 软链回旧包的 <code>target/</code>），加载 Splash 时还会校验 target GGUF 的 <code>realpath</code> 必须落在该模型目录内，否则报 <code>Model package path escapes its directory</code>。</li>
+</ul>
+<p>硬链接在 <code>realpath</code> 下仍解析到模型目录内的同一个 inode，两道校验都能通过。另外硬链接<strong>不能跨卷</strong>：权重在外置卷上时没法直接链进 <code>~/.lmstudio/models</code>，只能先复制一份（这正是 §1 开头旧包被复制进来的原因），之后这些硬链接都在同一块卷内完成。</p>
+</blockquote>
+<h3 id="3-2-把-DFlash2-drafter-装成独立模型"><a href="#3-2-把-DFlash2-drafter-装成独立模型" class="headerlink" title="3.2 把 DFlash2 drafter 装成独立模型"></a>3.2 把 DFlash2 drafter 装成独立模型</h3><p>包里的 <code>draft/</code> 就是完整的 drafter，直接硬链接即可：</p>
+<figure class="highlight bash"><table><tr><td class="code"><pre><span class="line">DRF=<span class="string">&quot;incoai/Qwen3.8-27B-DFlash2&quot;</span></span><br><span class="line"><span class="built_in">mkdir</span> -p <span class="string">&quot;<span class="variable">$DRF</span>&quot;</span></span><br><span class="line"><span class="built_in">ln</span> -f <span class="string">&quot;<span class="variable">$PKG</span>/draft/config.json&quot;</span>       <span class="string">&quot;<span class="variable">$DRF</span>/config.json&quot;</span></span><br><span class="line"><span class="built_in">ln</span> -f <span class="string">&quot;<span class="variable">$PKG</span>/draft/model.safetensors&quot;</span> <span class="string">&quot;<span class="variable">$DRF</span>/model.safetensors&quot;</span></span><br></pre></td></tr></table></figure>
+
+<p>索引后它应该显示为：</p>
+<figure class="highlight plaintext"><table><tr><td class="code"><pre><span class="line">identifier: incoai/Qwen3.8-27B-DFlash2</span><br><span class="line">format:     safetensors</span><br><span class="line">domain:     drafter                     ← 关键，必须是 drafter 而不是 llm</span><br></pre></td></tr></table></figure>
+
+<p>如果是从 HF 下载，<a href="https://huggingface.co/incoai/Qwen3.8-27B-DFlash2">incoai&#x2F;Qwen3.8-27B-DFlash2</a> 只有 <code>config.json</code>、<code>model.safetensors</code>、<code>README.md</code>，放成上面的目录结构即可。</p>
+<blockquote>
+<p>注意：drafter <strong>不能用 GGUF 格式</strong>，Splash 只接受 safetensors 的 drafter。这一点在 <a href="https://github.com/lmstudio-ai/lmstudio-bug-tracker/issues/2644">#2644</a> 里也有提到（GGUF drafter 会被拒绝，需要 BF16 safetensors）。</p>
+</blockquote>
+<h3 id="3-3-打开-Splash-1-7-x-的实验开关"><a href="#3-3-打开-Splash-1-7-x-的实验开关" class="headerlink" title="3.3 打开 Splash 1.7.x 的实验开关"></a>3.3 打开 Splash 1.7.x 的实验开关</h3><p>1.7.3 &#x2F; 1.7.7 的引擎清单带 <code>experiment_flags: [&quot;splashV2Engine&quot;]</code>，开关没开时它们虽然装在本地也不可选——这正是 <a href="https://github.com/lmstudio-ai/lmstudio-bug-tracker/issues/2644">#2644</a> 的标题所述现象（引擎已安装，但不出现在下拉框里）。</p>
+<p><strong>先完全退出 LM Studio</strong>，然后编辑 <code>~/.lmstudio/settings.json</code>：</p>
+<figure class="highlight json"><table><tr><td class="code"><pre><span class="line"><span class="punctuation">&#123;</span></span><br><span class="line">  <span class="attr">&quot;developer&quot;</span><span class="punctuation">:</span> <span class="punctuation">&#123;</span></span><br><span class="line">    <span class="attr">&quot;experimentFlags&quot;</span><span class="punctuation">:</span> <span class="punctuation">[</span><span class="string">&quot;splashV2Engine&quot;</span><span class="punctuation">]</span></span><br><span class="line">  <span class="punctuation">&#125;</span></span><br><span class="line"><span class="punctuation">&#125;</span></span><br></pre></td></tr></table></figure>
+
+<p>要点：</p>
+<ul>
+<li>字段位置是 <code>developer.experimentFlags</code>（顶层也有一个 <code>experimentFlags</code>，但应用读的是 <code>developer</code> 下的那个）；</li>
+<li>如果你跑的是 Bionic 套壳（<code>~/.lmstudio/apps/bionic/</code>），改的是 <code>apps/bionic/settings.json</code>；普通桌面版 0.4.30+2 改 <code>~/.lmstudio/settings.json</code>；</li>
+<li>改之前先备份：<code>cp -p settings.json settings.json.bak-before-splashv2</code>；</li>
+<li>应用运行时会覆写这个文件，所以必须<strong>先退出再改</strong>。</li>
+</ul>
+<p>改完启动，用 CLI 确认引擎已可见：</p>
+<figure class="highlight bash"><table><tr><td class="code"><pre><span class="line">lms runtime <span class="built_in">ls</span> | grep -i splash</span><br></pre></td></tr></table></figure>
+
+<p>应能看到 1.7.7 &#x2F; 1.7.3（不一定处于 selected 状态，Engine Override 是按模型单独设的）。</p>
+<h3 id="3-4-在应用里设置-Engine-Override-和投机解码"><a href="#3-4-在应用里设置-Engine-Override-和投机解码" class="headerlink" title="3.4 在应用里设置 Engine Override 和投机解码"></a>3.4 在应用里设置 Engine Override 和投机解码</h3><p>打开 LM Studio，选中 <code>Huihui-Qwen3.8-27B-abliterated-GGUF</code>（Q8_0），在 Load 设置里：</p>
+<table>
+<thead>
+<tr>
+<th>设置项</th>
+<th>值</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>Engine Override</strong></td>
+<td><code>Splash (Metal) 1.7.7</code>（不行再试 1.7.3）</td>
+</tr>
+<tr>
+<td><strong>Speculative Decoding</strong></td>
+<td>DFlash sidecar → <code>Qwen3.8 27B DFlash2</code></td>
+</tr>
+<tr>
+<td><strong>MTP</strong></td>
+<td><strong>关闭</strong>（MTP &#x2F; DFlash 只能二选一，同时开会直接报错）</td>
+</tr>
+<tr>
+<td>Context Length</td>
+<td>默认 262144 即可（按显存自动收缩）</td>
+</tr>
+</tbody></table>
+<p>这组设置与 <a href="https://github.com/lmstudio-ai/lmstudio-bug-tracker/issues/2644">#2644</a> 里的 workaround 一致：Engine Override 选 Splash 1.7.x、启用 DFlash 投机解码、关掉 MTP。保存为默认配置，然后加载。</p>
+<p>对应写入的两个文件（便于事后核对 &#x2F; 迁移到别的机器）：</p>
+<p><strong><code>~/.lmstudio/.internal/model-data.json</code></strong> —— 每个模型一条，记录引擎覆盖：</p>
+<figure class="highlight json"><table><tr><td class="code"><pre><span class="line"><span class="punctuation">[</span></span><br><span class="line">  <span class="string">&quot;huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF/Huihui-Qwen3.8-27B-abliterated-Q8_0.gguf&quot;</span><span class="punctuation">,</span></span><br><span class="line">  <span class="punctuation">&#123;</span></span><br><span class="line">    <span class="attr">&quot;engineOverride&quot;</span><span class="punctuation">:</span> <span class="punctuation">&#123;</span></span><br><span class="line">      <span class="attr">&quot;name&quot;</span><span class="punctuation">:</span> <span class="string">&quot;splash-mac-arm64-apple-metal-advsimd&quot;</span><span class="punctuation">,</span></span><br><span class="line">      <span class="attr">&quot;version&quot;</span><span class="punctuation">:</span> <span class="string">&quot;1.7.7&quot;</span></span><br><span class="line">    <span class="punctuation">&#125;</span></span><br><span class="line">  <span class="punctuation">&#125;</span></span><br><span class="line"><span class="punctuation">]</span></span><br></pre></td></tr></table></figure>
+
+<p><strong><code>~/.lmstudio/.internal/user-concrete-model-default-config/huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF/Huihui-Qwen3.8-27B-abliterated-Q8_0.gguf.json</code></strong>：</p>
+<figure class="highlight json"><table><tr><td class="code"><pre><span class="line"><span class="punctuation">&#123;</span></span><br><span class="line">  <span class="attr">&quot;preset&quot;</span><span class="punctuation">:</span> <span class="string">&quot;&quot;</span><span class="punctuation">,</span></span><br><span class="line">  <span class="attr">&quot;operation&quot;</span><span class="punctuation">:</span> <span class="punctuation">&#123;</span> <span class="attr">&quot;fields&quot;</span><span class="punctuation">:</span> <span class="punctuation">[</span><span class="punctuation">]</span> <span class="punctuation">&#125;</span><span class="punctuation">,</span></span><br><span class="line">  <span class="attr">&quot;load&quot;</span><span class="punctuation">:</span> <span class="punctuation">&#123;</span></span><br><span class="line">    <span class="attr">&quot;fields&quot;</span><span class="punctuation">:</span> <span class="punctuation">[</span></span><br><span class="line">      <span class="punctuation">&#123;</span></span><br><span class="line">        <span class="attr">&quot;key&quot;</span><span class="punctuation">:</span> <span class="string">&quot;llm.load.llama.speculativeDecoding.draftDflashSidecar&quot;</span><span class="punctuation">,</span></span><br><span class="line">        <span class="attr">&quot;value&quot;</span><span class="punctuation">:</span> <span class="literal"><span class="keyword">true</span></span></span><br><span class="line">      <span class="punctuation">&#125;</span><span class="punctuation">,</span></span><br><span class="line">      <span class="punctuation">&#123;</span></span><br><span class="line">        <span class="attr">&quot;key&quot;</span><span class="punctuation">:</span> <span class="string">&quot;llm.load.llama.speculativeDecoding.draftModel&quot;</span><span class="punctuation">,</span></span><br><span class="line">        <span class="attr">&quot;value&quot;</span><span class="punctuation">:</span> <span class="string">&quot;incoai/Qwen3.8-27B-DFlash2&quot;</span></span><br><span class="line">      <span class="punctuation">&#125;</span></span><br><span class="line">    <span class="punctuation">]</span></span><br><span class="line">  <span class="punctuation">&#125;</span></span><br><span class="line"><span class="punctuation">&#125;</span></span><br></pre></td></tr></table></figure>
+
+<p><code>draftModel</code> 的值是 drafter 的 <strong>indexed model identifier</strong>，不是文件路径。</p>
+<h3 id="3-5-也可以用-CLI-加载"><a href="#3-5-也可以用-CLI-加载" class="headerlink" title="3.5 也可以用 CLI 加载"></a>3.5 也可以用 CLI 加载</h3><p>配置保存后 CLI 会沿用同一套模型数据：</p>
+<figure class="highlight bash"><table><tr><td class="code"><pre><span class="line">lms load huihui-qwen3.8-27b-abliterated --gpu max -y</span><br></pre></td></tr></table></figure>
+
+<p>CLI 本身没有指定引擎或 DFlash 的参数，<code>lms load</code> 只提供 <code>--speculative-draft-simple</code> 和 <code>--speculative-draft-mtp</code>（见 <a href="https://github.com/lmstudio-ai/lms/issues/668">lmstudio-ai&#x2F;lms#668</a>），所以引擎与 drafter 必须在应用内或模型级配置里设好。</p>
+<p>如果列表里有重名模型（比如旧的 <code>*-Splash-8bit</code> 和新的 GGUF 短名相同），会看到：</p>
+<figure class="highlight plaintext"><table><tr><td class="code"><pre><span class="line">W 2 models match the provided model key on the same device. Loading the first one.</span><br></pre></td></tr></table></figure>
+
+<p>删掉那个不可用的旧包即可消除歧义。</p>
+<hr>
+<h2 id="4-验证"><a href="#4-验证" class="headerlink" title="4. 验证"></a>4. 验证</h2><h3 id="4-1-确认真的是-Splash-1-7-7-DFlash2"><a href="#4-1-确认真的是-Splash-1-7-7-DFlash2" class="headerlink" title="4.1 确认真的是 Splash 1.7.7 + DFlash2"></a>4.1 确认真的是 Splash 1.7.7 + DFlash2</h3><figure class="highlight bash"><table><tr><td class="code"><pre><span class="line">lms ps</span><br><span class="line">pgrep -fl <span class="string">&#x27;app-splash&#x27;</span></span><br></pre></td></tr></table></figure>
+
+<p>期望看到（节选）：</p>
+<figure class="highlight plaintext"><table><tr><td class="code"><pre><span class="line">app-splash-mac26-arm64@18/bin/python -m splash_engine</span><br><span class="line">  --target .../huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF/Huihui-Qwen3.8-27B-abliterated-Q8_0.gguf</span><br><span class="line">  --draft  .../incoai/Qwen3.8-27B-DFlash2</span><br><span class="line">  --mmproj .../huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF/mmproj-BF16.gguf</span><br><span class="line">  --max-context 262144</span><br></pre></td></tr></table></figure>
+
+<p><code>app-splash-mac26-arm64@18</code> 对应 1.7.7（@13 是 1.7.3，@8 是 1.3.0）。</p>
+<h3 id="4-2-确认投机解码真的在生效"><a href="#4-2-确认投机解码真的在生效" class="headerlink" title="4.2 确认投机解码真的在生效"></a>4.2 确认投机解码真的在生效</h3><figure class="highlight bash"><table><tr><td class="code"><pre><span class="line">lms chat huihui-qwen3.8-27b-abliterated -p <span class="string">&quot;写一段约300字，介绍量子计算的基本原理。&quot;</span> --stats -y</span><br></pre></td></tr></table></figure>
+
+<p>在本机实测（M4 Max ，Q8_0）：</p>
+<table>
+<thead>
+<tr>
+<th>指标</th>
+<th>数值</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>输出速度</td>
+<td>38.4 tok&#x2F;s（351 tokens）</td>
+</tr>
+<tr>
+<td>首 token</td>
+<td>0.24 s</td>
+</tr>
+<tr>
+<td>每 decode cycle</td>
+<td>2.9 tok&#x2F;cycle</td>
+</tr>
+<tr>
+<td>加载时间</td>
+<td>1m42s</td>
+</tr>
+<tr>
+<td>内存占用</td>
+<td>27.92 GiB</td>
+</tr>
+</tbody></table>
+<p><strong><code>tok/cycle &gt; 1</code> 就是 DFlash 生效的证据</strong>（日志 <code>Done · request 1 · ... · 38.7 tok/s · 2.9 tok/cycle</code>）。纯自回归解码永远是 1.0 tok&#x2F;cycle。Q8_0 的 27B 稠密模型按内存带宽粗算上限约 19 tok&#x2F;s，2.9 tok&#x2F;cycle 把它推到了 38 tok&#x2F;s。</p>
+<blockquote>
+<p>用 <code>curl</code> 直接调本地 <code>/v1/chat/completions</code> 会遇到 401，需要 <code>Authorization: Bearer</code> token，见 <a href="https://lmstudio.ai/docs/developer/core/authentication">LM Studio API 认证文档</a>；本文验证走的是 <code>lms chat</code>。</p>
+</blockquote>
+<h3 id="4-3-顺带确认的其他状态"><a href="#4-3-顺带确认的其他状态" class="headerlink" title="4.3 顺带确认的其他状态"></a>4.3 顺带确认的其他状态</h3><ul>
+<li>运行时精度策略：权重保持原文件精度（Q8_0），KV cache int8，cached states int8，activations bf16；</li>
+<li><strong>Apple Neural Engine FFN 分流</strong>自动启用（本机 share 0.56：ANE 20.0 ms&#x2F;层 vs GPU 41.6 ms&#x2F;层）；</li>
+<li>上下文 256K 完全可用。</li>
+</ul>
+<p>日志位置：<code>~/.lmstudio/server-logs/&lt;YYYY-MM&gt;/&lt;YYYY-MM-DD&gt;.N.log</code>。</p>
+<hr>
+<h2 id="5-常见报错对照"><a href="#5-常见报错对照" class="headerlink" title="5. 常见报错对照"></a>5. 常见报错对照</h2><table>
+<thead>
+<tr>
+<th>报错</th>
+<th>含义</th>
+<th>处理</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>Splash requires a GGUF or MLX target, got &#39;splash&#39;</code></td>
+<td>加载的是旧版预打包 <code>splash</code> 格式（<a href="https://github.com/lmstudio-ai/lmstudio-bug-tracker/issues/2644">#2644</a>）</td>
+<td>按本文迁移到标准 GGUF&#x2F;MLX + Engine Override</td>
+</tr>
+<tr>
+<td><code>Model package escapes the models directory</code></td>
+<td>模型目录或文件是软链接，<code>realpath</code> 逃出模型根目录</td>
+<td>改用硬链接或真实复制</td>
+</tr>
+<tr>
+<td><code>Splash draft model path must be a directory</code></td>
+<td>drafter 指到了文件，或没装</td>
+<td>装成 <code>incoai/Qwen3.8-27B-DFlash2/</code> 目录</td>
+</tr>
+<tr>
+<td>投机解码选项灰掉 &#x2F; 引擎里没有 1.7.7</td>
+<td><code>splashV2Engine</code> 实验开关没开（<a href="https://github.com/lmstudio-ai/lmstudio-bug-tracker/issues/2644">#2644</a>）</td>
+<td>退出 app，改 <code>developer.experimentFlags</code></td>
+</tr>
+<tr>
+<td><code>Load-time draft-model speculative decoding is not supported by ...</code></td>
+<td>在 llama.cpp 引擎下选了 DFlash</td>
+<td>DFlash 请配合 Splash 引擎；llama.cpp 只能用 draft-simple &#x2F; draft-mtp（<a href="https://github.com/lmstudio-ai/lms/issues/668">lms#668</a>）</td>
+</tr>
+<tr>
+<td>同时勾选 MTP 与 DFlash 报错</td>
+<td>两种投机模式互斥</td>
+<td>只留 DFlash</td>
+</tr>
+</tbody></table>
+<hr>
+<h2 id="6-备选方案"><a href="#6-备选方案" class="headerlink" title="6. 备选方案"></a>6. 备选方案</h2><h3 id="6-1-只用-llama-cpp（最稳，无需实验开关）"><a href="#6-1-只用-llama-cpp（最稳，无需实验开关）" class="headerlink" title="6.1 只用 llama.cpp（最稳，无需实验开关）"></a>6.1 只用 llama.cpp（最稳，无需实验开关）</h3><p>3.1 做完之后，这个标准 GGUF 目录本身就是一个正常模型：不设 Engine Override，用默认 llama.cpp 引擎即可加载，没有投机解码，速度明显低一些。适合作为”先能用”的兜底。</p>
+<h3 id="6-2-降级-LM-Studio"><a href="#6-2-降级-LM-Studio" class="headerlink" title="6.2 降级 LM Studio"></a>6.2 降级 LM Studio</h3><p>回到 0.4.26 &#x2F; Bionic 1.2.1，继续用旧包 + Splash 1.3.0。<strong>不推荐</strong>：旧包已经无法在 0.4.29+ 上加载，等于把整机钉死在旧版本；<a href="https://lmstudio.ai/changelog">Bionic 变更日志</a> 也确认 <em>Legacy Splash models no longer supported</em>。</p>
+<h3 id="6-3-只换-target-精度"><a href="#6-3-只换-target-精度" class="headerlink" title="6.3 只换 target 精度"></a>6.3 只换 target 精度</h3><p>如果显存紧张，可以换成同族的 Q4_K_M &#x2F; Q6_K GGUF 作为 target，drafter 不变（drafter 与 target 量化无关，只要求同架构、同层数、同 hidden size）。</p>
+<hr>
+<h2 id="7-磁盘与清理"><a href="#7-磁盘与清理" class="headerlink" title="7. 磁盘与清理"></a>7. 磁盘与清理</h2><ul>
+<li>新目录里的 GGUF、mmproj、drafter 都是<strong>硬链接</strong>，与旧包共享同一份数据块，不额外占用空间（iNode 相同，链接计数为 2）。</li>
+<li>因此删掉旧包 <code>SilverSurfer79/…-Splash-8bit</code> <strong>不会</strong>释放那 30+ GB —— 数据仍被新目录引用。它只值得删掉以清理索引里的无效条目和重名警告。</li>
+<li>真正要回收空间，需要把旧包和对应的新目录一起删掉。</li>
+<li><code>~/.lmstudio/settings.json.bak-before-splashv2</code> 是改实验开关前的备份，确认无误后可删。</li>
+</ul>
+<hr>
+<h2 id="8-一句话总结"><a href="#8-一句话总结" class="headerlink" title="8. 一句话总结"></a>8. 一句话总结</h2><p>旧包不能用，但<strong>权重能用</strong>：把它里面的 target GGUF 和 DFlash2 drafter 各自”抬”成普通模型目录（硬链接、零拷贝），开 <code>splashV2Engine</code> 开关，让 Splash 1.7.7 以 Engine Override 的方式去消费它们，DFlash 投机解码随之生效。</p>
+<hr>
+<h2 id="9-参考资料"><a href="#9-参考资料" class="headerlink" title="9. 参考资料"></a>9. 参考资料</h2><p>链接核对于 2026-12-19。</p>
+<table>
+<thead>
+<tr>
+<th>资料</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><a href="https://github.com/lmstudio-ai/lmstudio-bug-tracker/issues/2644">lmstudio-ai&#x2F;lmstudio-bug-tracker#2644</a> — <em>Bionic 1.2.3+7: Splash 1.7.3 runtime installed but not listed under runtime selections dropdown</em></td>
+<td>症状与 workaround 的原始出处：旧包被拒、<code>splashV2Engine</code> 开关、BF16 drafter、Engine Override + DFlash、MTP 关闭</td>
+</tr>
+<tr>
+<td><a href="https://github.com/lmstudio-ai/lms/issues/668">lmstudio-ai&#x2F;lms#668</a> — <em>lms load: no way to select an engine (e.g. Splash) or DFlash speculative decoding per load</em></td>
+<td>说明 CLI 为什么只能 <code>--speculative-draft-simple</code> &#x2F; <code>--speculative-draft-mtp</code>，引擎与 DFlash 必须走应用内或模型级配置</td>
+</tr>
+<tr>
+<td><a href="https://lmstudio.ai/changelog/lmstudio">LM Studio 0.4.29 变更日志</a></td>
+<td><em>Added per-model engine and version overrides in Load settings</em>、<em>[Mac] Added Splash support for compatible GGUF and MLX models</em> —— 第 3.4 节两个配置文件的依据</td>
+</tr>
+<tr>
+<td><a href="https://lmstudio.ai/changelog/lmstudio">LM Studio 0.4.25 变更日志</a></td>
+<td><em>[Mac] Added support for the Splash engine on Apple Silicon M3 or newer running macOS 26.4 or newer</em> —— 1.7.x 的 macOS 版本要求</td>
+</tr>
+<tr>
+<td><a href="https://lmstudio.ai/changelog">Bionic 变更日志</a></td>
+<td>1.2.3：<em>Legacy Splash models no longer supported or listed in model search</em>；1.2.5：drafter 自动下载与引擎选择、Splash 版本管理移到 Additional engines</td>
+</tr>
+<tr>
+<td><a href="https://github.com/incoai/splash/blob/main/docs/models.md">incoai&#x2F;splash — docs&#x2F;models.md</a></td>
+<td>上游官方说明：Splash package 是旧版预打包格式、已不再加载；target 由 MLX <code>config.json</code> 或 GGUF header 识别；旧包格式会被映射到对应的 MLX 替代模型</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Franzferdinan51/splash-converter">Franzferdinan51&#x2F;splash-converter</a></td>
+<td>第三方整理：Splash 1.3.1（2026-10-09）移除包加载，LM Studio 的 Splash 后端停在 1.3.0，是最后一个能读包的版本</td>
+</tr>
+<tr>
+<td><a href="https://huggingface.co/incoai/Qwen3.8-27B-DFlash2">huggingface.co&#x2F;incoai&#x2F;Qwen3.8-27B-DFlash2</a></td>
+<td>drafter 官方仓库，仅含 <code>config.json</code>、<code>model.safetensors</code>、<code>README.md</code></td>
+</tr>
+<tr>
+<td><a href="https://huggingface.co/huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF">huggingface.co&#x2F;huihui-ai&#x2F;Huihui-Qwen3.8-27B-abliterated-GGUF</a></td>
+<td>target 权重的原始来源（<code>Q8_0</code>）</td>
+</tr>
+<tr>
+<td><a href="https://lmstudio.ai/docs/developer/core/authentication">LM Studio — API authentication</a></td>
+<td>直接 <code>curl</code> 本地 <code>/v1/chat/completions</code> 时 401 报错指向的文档</td>
+</tr>
+</tbody></table>
+]]></content>
+      <categories>
+        <category>LM Studio</category>
+      </categories>
+      <tags>
+        <tag>macOS</tag>
+        <tag>LM Studio</tag>
+        <tag>Splash</tag>
+        <tag>LLM</tag>
+      </tags>
+  </entry>
+</search>
